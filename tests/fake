@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Stand-in for an external command, installed by sandbox.sh under each faked
+# name. It appends its arguments to $SANDBOX_LOGS/<name>.log, prints
+# FAKE_<NAME>_OUT and exits with FAKE_<NAME>_EXIT (default 0), where <NAME>
+# is the command name upper-cased with non-alphanumerics as underscores.
+#
+# Commands typed into tmux panes see the private server's environment, which
+# is fixed when the server starts, so set FAKE_* before the first tmux call.
+set -u
+
+name=$(basename "$0")
+var=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')
+
+printf '%s\n' "$*" >>"$SANDBOX_LOGS/$name.log"
+
+out_var="FAKE_${var}_OUT"
+exit_var="FAKE_${var}_EXIT"
+[[ -n "${!out_var:-}" ]] && printf '%s\n' "${!out_var}"
+exit "${!exit_var:-0}"
