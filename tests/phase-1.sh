@@ -163,6 +163,129 @@ deploy_dry() { (cd "$DEV_ENV_ROOT" && env -u CURRENT_LAYER -u DRY ./dev-env --dr
 check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp home-work/.local/scripts/aws-ensure .*/.local/scripts/aws-ensure$')"
 check "--personal does not" "0" "$(deploy_dry --personal | grep -c 'aws-ensure')"
 
+# aws-ensure is deployed only on the work layer, so wt-add sees it only when a
+# test opts in with this PATH.
+work_path="$SANDBOX/work-bin:$PATH"
+mkdir -p "$SANDBOX/work-bin"
+ln -s "$aws_ensure" "$SANDBOX/work-bin/aws-ensure"
+reset_wt_add() { rm -f "$SANDBOX_LOGS"/{npm,aws,osascript,claude}.log; }
+sessions() { tmux list-sessions -F '#{session_name}' 2>/dev/null | sort; }
+is_worktree() { git -C "$api" worktree list --porcelain | grep -qx "worktree $1" && echo true; }
+# Runs wt-add from a repo with no terminal, leaving stdout in $out and stderr in $err.
+wt_add_in() {
+    local repo="$1"
+    shift
+    (cd "$repo" && wt-add "$@") </dev/null >"$SANDBOX/out" 2>"$SANDBOX/err"
+    local status=$?
+    out=$(cat "$SANDBOX/out")
+    err=$(cat "$SANDBOX/err")
+    return $status
+}
+
+echo
+echo "wt-add --headless: env:pull repo with valid AWS credentials"
+reset_wt_add
+aws_creds valid
+before=$(sessions)
+PATH="$work_path" FAKE_NPM_OUT="npm output" wt_add_in "$api" --headless nick/tmrw-201-headless
+check "exits zero" "0" "$?"
+wt="$HOME/tmrw/sbx-api--nick-TMRW-201"
+check "names the worktree as the default mode does" "nick/tmrw-201-headless" "$(git -C "$wt" branch --show-current 2>/dev/null)"
+check "creates no tmux session" "$before" "$(sessions)"
+check "does not start claude" "" "$(fake_calls claude)"
+check "checks AWS credentials before setup" "$sts" "$(fake_calls aws)"
+check "runs install, env:pull, then db:local:setup in the foreground" \
+    "install|run env:pull|run db:local:setup" "$(fake_calls npm | paste -sd'|' -)"
+check "shows setup's output" "3" "$(grep -c '^npm output$' <<<"$out")"
+
+echo
+echo "wt-add --headless: stacked on a base ref"
+reset_wt_add
+git -C "$web" switch --quiet -c nick/parent
+git -C "$web" commit --quiet --allow-empty -m "parent work"
+parent_sha=$(git -C "$web" rev-parse HEAD)
+git -C "$web" switch --quiet main
+before=$(sessions)
+PATH="$work_path" wt_add_in "$web" --headless nick/child nick/parent
+check "exits zero" "0" "$?"
+wt="$HOME/tmrw/sbx-web--nick-child"
+check "branches from the base ref" "$parent_sha" "$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
+check "copies .env.local from the main checkout" "$(cat "$web/.env.local")" "$(cat "$wt/.env.local" 2>/dev/null)"
+check "runs npm install only" "install" "$(fake_calls npm)"
+check "does not call aws-ensure without env:pull" "" "$(fake_calls aws)"
+check "creates no tmux session" "$before" "$(sessions)"
+
+echo
+echo "wt-add --headless: setup fails"
+reset_wt_add
+FAKE_NPM_EXIT=3 wt_add_in "$api" --headless nick/tmrw-202-broken
+check "exits with setup's status" "3" "$?"
+check "keeps the worktree" "true" "$(is_worktree "$HOME/tmrw/sbx-api--nick-TMRW-202")"
+check "says setup failed and where the worktree is" "1" \
+    "$(grep -c "setup exited with status 3. The worktree remains at $HOME/tmrw/sbx-api--nick-TMRW-202" <<<"$err")"
+check "stops at the first failing step" "install" "$(fake_calls npm)"
+
+echo
+echo "wt-add --headless: repo without a package.json"
+reset_wt_add
+before=$(sessions)
+PATH="$work_path" wt_add_in "$docs" --headless nick/more-notes
+check "exits zero" "0" "$?"
+check "creates the worktree" "true" "$([[ -d $HOME/tmrw/sbx-docs--nick-more-notes ]] && echo true)"
+check "runs no setup and calls no aws" "" "$(fake_calls npm; fake_calls aws)"
+check "creates no tmux session" "$before" "$(sessions)"
+
+echo
+echo "wt-add --headless: env:pull repo without aws-ensure installed"
+reset_wt_add
+wt_add_in "$api" --headless nick/tmrw-203-personal
+check "exits zero" "0" "$?"
+check "calls no aws" "" "$(fake_calls aws)"
+check "still runs setup" "install|run env:pull|run db:local:setup" "$(fake_calls npm | paste -sd'|' -)"
+
+echo
+echo "wt-add --headless: aws-ensure fails"
+reset_wt_add
+aws_creds expired
+PATH="$work_path" FAKE_OSASCRIPT_OUT="button returned:Skip, gave up:false" \
+    wt_add_in "$api" --headless nick/tmrw-204-no-aws
+check "exits non-zero" "1" "$?"
+check "keeps the worktree" "true" "$(is_worktree "$HOME/tmrw/sbx-api--nick-TMRW-204")"
+check "names the worktree in the dialog" "1" "$(dialog | grep -c 'needed by sbx-api--nick-TMRW-204"')"
+check "runs no setup" "" "$(fake_calls npm)"
+check "passes on aws-ensure's message" "1" "$(grep -c "$expired_message" <<<"$err")"
+check "says how to finish setup after logging in" "1" \
+    "$(grep -c "run: cd $HOME/tmrw/sbx-api--nick-TMRW-204 && aws-ensure && npm install" <<<"$err")"
+
+echo
+echo "wt-add (default mode): aws-ensure fails"
+reset_wt_add
+aws_creds expired
+before=$(sessions)
+PATH="$work_path" FAKE_OSASCRIPT_OUT="button returned:Skip, gave up:false" \
+    wt_add_in "$api" --no-attach nick/tmrw-205-no-aws
+check "exits non-zero" "1" "$?"
+check "keeps the worktree" "true" "$(is_worktree "$HOME/tmrw/sbx-api--nick-TMRW-205")"
+check "creates no session, so nothing is typed into a run window" "$before" "$(sessions)"
+sleep 0.5
+check "runs no setup" "" "$(fake_calls npm)"
+
+echo
+echo "wt-add (default mode): aws-ensure passes"
+reset_wt_add
+aws_creds valid
+PATH="$work_path" wt_add_in "$api" --no-attach nick/tmrw-206-ok
+check "exits zero" "0" "$?"
+check "checks AWS credentials" "$sts" "$(fake_calls aws)"
+check "creates the session" "true" "$(session_exists sbx-api--nick-TMRW-206 && echo true)"
+wait_for 5 npm_ran 3
+check "runs setup in the run window" "install|run env:pull|run db:local:setup" "$(fake_calls npm | paste -sd'|' -)"
+
+echo
+echo "wt-add --headless: usage and completion"
+check "usage lists --headless" "true" "$( (wt-add --help 2>&1 || true) | grep -q -- '^  --headless' && echo true)"
+check "zsh completion lists --headless" "1" "$(sed -n '/^_wt_add()/,/^}/p' "$DEV_ENV_ROOT/home/.zshrc" | grep -c -- '--headless\[')"
+
 echo
 echo "dev-env deploys ~/tmrw/CLAUDE.md on the work layer only"
 check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp tmrw/CLAUDE.md .*/tmrw/CLAUDE.md$')"
