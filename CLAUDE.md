@@ -83,8 +83,12 @@ The `home-work/` directory contains only files that differ from personal or exis
 
 **Creating**: `wt-add <branch>` from inside a repo creates `~/tmrw/<repo>--<branch>` with a tmux session using the repo's `.ready-tmux` layout, and a bootstrap command running in the run window. How the env is set up depends on the repo:
 
-- **Repos with an `env:pull` npm script** (core-api, and other repos once they adopt it) run `npm install && npm run env:pull && npm run db:local:setup` (the last step only if that script exists). Nothing is copied. `.env` is generated from AWS Secrets Manager, and `db:local:setup` writes `DATABASE_DEV_URL` into `.env.local`. The local Postgres container is shared, so every worktree uses the same database. A failed pull (expired `aws sso login`) or a stopped Docker halts the chain in that pane.
+- **Repos with an `env:pull` npm script** (core-api, and other repos once they adopt it) run `npm install && npm run env:pull && npm run db:local:setup` (the last step only if that script exists). Nothing is copied. `.env` is generated from AWS Secrets Manager, and `db:local:setup` writes `DATABASE_DEV_URL` into `.env.local`. The local Postgres container is shared, so every worktree uses the same database. A failed pull or a stopped Docker halts the chain in that pane.
 - **Other repos** get `.env.local` copied from the main checkout, a warning if its `PORT` clashes with a sibling's, and `npm install`.
+
+Before setup, repos with an `env:pull` script run `aws-ensure <worktree name>` when it is on `PATH` (the work layer installs it; the personal layer does not). If it fails, `wt-add` exits non-zero before creating the tmux session, so nothing is typed into a run window, and the worktree stays on disk. It prints the command that finishes setup there, since re-running `wt-add` for the same branch fails on the existing directory.
+
+`wt-add --headless <branch> [base-ref]` is for agents. It creates the worktree the same way, but creates no tmux session and runs no `tmux-init`. It runs the same setup in the foreground, prints its output, and exits with setup's status. A failed setup leaves the worktree on disk, and the printed command finishes setup there without a new branch. `--headless` implies `--no-attach`.
 
 `wt-rm` deliberately leaves the shared database container alone.
 
