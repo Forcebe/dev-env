@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DEPS: dev-env
+# DEPS: dev-env homebrew
 source "$(dirname "${BASH_SOURCE[0]:-$0}")/_lib.sh"
 
 log_section "Claude Code"
@@ -17,6 +17,10 @@ else
 		curl -fsSL https://claude.ai/install.sh | bash
 	fi
 fi
+
+# The typescript-lsp plugin enabled in settings.json runs this binary. Brew keeps
+# it on PATH whichever Node version nvm has active, unlike a global npm install.
+brew_install typescript-language-server
 
 log_section "claude-config"
 claude_config_dir="$HOME/personal/claude-config"
