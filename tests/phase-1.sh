@@ -164,6 +164,11 @@ check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp home-work/.local
 check "--personal does not" "0" "$(deploy_dry --personal | grep -c 'aws-ensure')"
 
 echo
+echo "dev-env deploys ~/tmrw/CLAUDE.md on the work layer only"
+check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp tmrw/CLAUDE.md .*/tmrw/CLAUDE.md$')"
+check "--personal does not" "0" "$(deploy_dry --personal | grep -c 'tmrw/CLAUDE.md')"
+
+echo
 echo "isolation"
 check_real_tmux_untouched
 

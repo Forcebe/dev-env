@@ -60,6 +60,8 @@ All scripts should depend on `dev-env`. Scripts that don't need brew (e.g. `clau
 
 The `home-work/` directory contains only files that differ from personal or exist only on the work layer — currently `.gitconfig`, `.claude/settings.json`, `.local/scripts/tmux-sessionizer` and `.local/scripts/aws-ensure`.
 
+On the work layer, `dev-env` also copies files from the top-level `tmrw/` directory. `tmrw/CLAUDE.md` becomes the umbrella `~/tmrw/CLAUDE.md`, which Claude loads in every session under `~/tmrw`, and the `.ready-tmux` layouts go to `~/tmrw` and the four repos listed in `dev-env`. Edit `tmrw/CLAUDE.md` in this repo, not `~/tmrw/CLAUDE.md`, which every work-layer run overwrites.
+
 `dev-env` runs `op inject` on `~/.zshrc` for both layers (personal `home/.zshrc` contains `op://` templates for NPM_TOKEN, SENTRY_AUTH_TOKEN). The work account is hardcoded as `tmrw-health.1password.com`; the personal account is auto-detected as the first signed-in account in `op account list` that isn't work. Injection is skipped with a warning if `op` is missing or not authenticated — `.zshrc` is never corrupted partway.
 
 ### Adding a new run script

@@ -155,8 +155,12 @@ if [[ "$CURRENT_LAYER" == "work" ]]; then
 	log_step "Copying work .local/scripts/aws-ensure"
 	copy_file home-work/.local/scripts/aws-ensure $HOME/.local/scripts
 
-	log_section "TMRW ready-tmux scripts"
+	log_section "TMRW umbrella CLAUDE.md"
 	execute mkdir -p "$HOME/tmrw"
+	log_step "Copying tmrw/CLAUDE.md"
+	copy_file tmrw/CLAUDE.md "$HOME/tmrw"
+
+	log_section "TMRW ready-tmux scripts"
 	log_step "cp tmrw/tmrw.ready-tmux -> ~/tmrw/.ready-tmux"
 	if [[ "$DRY" == "0" ]]; then
 		cp "$script_dir/tmrw/tmrw.ready-tmux" "$HOME/tmrw/.ready-tmux"
