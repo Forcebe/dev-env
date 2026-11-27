@@ -63,6 +63,7 @@ aws_ensure="$DEV_ENV_ROOT/home-work/.local/scripts/aws-ensure"
 expired_message="AWS credentials expired and login was skipped or timed out — run aws-ensure"
 sts="sts get-caller-identity --profile tmrw"
 login="sso login --profile tmrw"
+profiles="configure list-profiles"
 reset_aws() {
 	rm -f "$SANDBOX_LOGS/aws.log" "$SANDBOX_LOGS/osascript.log"
 	aws_creds "$1"
@@ -92,7 +93,7 @@ echo "aws-ensure: expired credentials in a terminal"
 reset_aws expired
 script -q /dev/null "$aws_ensure" sbx-api--nick-TMRW-101 </dev/null >/dev/null 2>&1
 check "exits zero once the login succeeds" "0" "$?"
-check "checks, logs in, then checks again" "$sts|$login|$sts" "$(fake_calls aws | paste -sd'|' -)"
+check "checks, confirms the profile exists, logs in, then checks again" "$sts|$profiles|$login|$sts" "$(fake_calls aws | paste -sd'|' -)"
 check "shows no dialog" "" "$(dialog)"
 
 reset_aws expired
@@ -157,10 +158,38 @@ FAKE_OSASCRIPT_OUT="button returned:Skip, gave up:false" ensure_headless 'say "h
 check "escapes quotes and backslashes in the context" "1" \
 	"$(dialog | grep -cF 'needed by say \"hi\" \\ bye" buttons')"
 
+not_configured="AWS profile tmrw is not configured — run ./run --work aws"
+
+echo
+echo "aws-ensure: expired credentials and no tmrw profile"
+reset_aws expired
+FAKE_AWS_PROFILES=default ensure_headless sbx-api--nick-TMRW-101
+check "exits non-zero" "1" "$?"
+check "says the profile is not configured" "$not_configured" "$err"
+check "shows no dialog" "" "$(dialog)"
+check "does not log in" "0" "$(login_count)"
+reset_aws expired
+FAKE_AWS_PROFILES= script -q /dev/null "$aws_ensure" </dev/null >"$SANDBOX/out" 2>&1
+check "exits non-zero in a terminal too" "1" "$?"
+check "does not log in from a terminal" "0" "$(login_count)"
+check "says so in a terminal" "1" "$(grep -c "$not_configured" "$SANDBOX/out")"
+
+echo
+echo "aws-ensure: no aws CLI"
+mkdir -p "$SANDBOX/bin-no-aws"
+for f in "$SANDBOX"/bin/*; do
+	[[ "$(basename "$f")" == aws ]] || ln -s "$(readlink "$f")" "$SANDBOX/bin-no-aws/$(basename "$f")"
+done
+reset_aws expired
+PATH="$SANDBOX/bin-no-aws:/usr/bin:/bin" ensure_headless sbx-api--nick-TMRW-101
+check "exits non-zero" "1" "$?"
+check "says the aws CLI is not installed" "The aws CLI is not installed — run ./run --work aws" "$err"
+check "shows no dialog" "" "$(dialog)"
+
 echo
 echo "dev-env deploys aws-ensure on the work layer only"
 deploy_dry() { (cd "$DEV_ENV_ROOT" && env -u CURRENT_LAYER -u DRY ./dev-env --dry "$1" 2>&1); }
-check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp home-work/.local/scripts/aws-ensure .*/.local/scripts/aws-ensure$')"
+check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp -p home-work/.local/scripts/aws-ensure .*/.local/scripts/aws-ensure$')"
 check "--personal does not" "0" "$(deploy_dry --personal | grep -c 'aws-ensure')"
 
 # aws-ensure is deployed only on the work layer, so wt-add sees it only when a
@@ -288,8 +317,68 @@ check "zsh completion lists --headless" "1" "$(sed -n '/^_wt_add()/,/^}/p' "$DEV
 
 echo
 echo "dev-env deploys ~/tmrw/CLAUDE.md on the work layer only"
-check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp tmrw/CLAUDE.md .*/tmrw/CLAUDE.md$')"
+check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp -p tmrw/CLAUDE.md .*/tmrw/CLAUDE.md$')"
 check "--personal does not" "0" "$(deploy_dry --personal | grep -c 'tmrw/CLAUDE.md')"
+
+echo
+echo "dev-env --dry leaves repos' .git/info/exclude alone"
+git init --quiet "$HOME/tmrw/tmrw-client"
+exclude="$HOME/tmrw/tmrw-client/.git/info/exclude"
+exclude_before=$(cat "$exclude")
+check "--work reports the change" "1" "$(deploy_dry --work | grep -c "Adding .ready-tmux to tmrw-client's .git/info/exclude")"
+check "--work does not make it" "$exclude_before" "$(cat "$exclude")"
+
+echo
+echo "wt-add --headless: worktree with an .nvmrc"
+node=$(make_repo sbx-node npm)
+echo 20 >"$node/.nvmrc"
+git -C "$node" add .nvmrc
+git -C "$node" commit --quiet -m "pin node"
+git -C "$node" push --quiet origin main 2>/dev/null
+mkdir -p "$HOME/.nvm"
+# The npm output proves setup ran in the shell nvm switched.
+cat >"$HOME/.nvm/nvm.sh" <<'NVM'
+nvm() {
+	printf '%s\n' "$*" >>"$SANDBOX_LOGS/nvm.log"
+	[[ "${FAKE_NVM_EXIT:-0}" == 0 ]] || return "$FAKE_NVM_EXIT"
+	export FAKE_NPM_OUT="node from .nvmrc"
+}
+NVM
+reset_wt_add
+rm -f "$SANDBOX_LOGS/nvm.log"
+wt_add_in "$node" --headless nick/nvm-ok
+check "exits zero" "0" "$?"
+check "runs nvm install" "install" "$(fake_calls nvm)"
+check "runs setup with the node nvm selected" "1" "$(grep -c '^node from .nvmrc$' <<<"$out")"
+
+reset_wt_add
+rm -f "$SANDBOX_LOGS/nvm.log"
+FAKE_NVM_EXIT=4 wt_add_in "$node" --headless nick/nvm-fails
+check "exits with nvm's status when nvm install fails" "4" "$?"
+check "runs no setup after a failed nvm install" "" "$(fake_calls npm)"
+check "keeps the worktree" "true" "$([[ -d $HOME/tmrw/sbx-node--nick-nvm-fails ]] && echo true)"
+
+reset_wt_add
+rm -f "$SANDBOX_LOGS/nvm.log"
+wt_add_in "$web" --headless nick/no-nvmrc
+check "skips nvm without an .nvmrc" "" "$(fake_calls nvm)"
+
+reset_wt_add
+mv "$HOME/.nvm" "$HOME/.nvm-away"
+wt_add_in "$node" --headless nick/no-nvm
+check "exits zero when nvm is not installed" "0" "$?"
+check "warns that nvm is missing" "1" "$(grep -c 'has an .nvmrc but nvm is not installed' <<<"$err")"
+check "still runs setup" "install" "$(fake_calls npm)"
+mv "$HOME/.nvm-away" "$HOME/.nvm"
+
+echo
+echo "wt-add --headless: recovery hint for a path with a space"
+reset_wt_add
+spaced=$(make_repo "sbx spaced" npm)
+FAKE_NPM_EXIT=3 wt_add_in "$spaced" --headless nick/space
+check "exits with setup's status" "3" "$?"
+check "quotes the worktree path" "1" \
+	"$(grep -cF "run: cd $(printf %q "$HOME/tmrw/sbx spaced--nick-space") && npm install" <<<"$err")"
 
 echo
 echo "isolation"

@@ -45,4 +45,4 @@ Linear [🏭 ENGINEERING team](https://linear.app/tmrwhealth/team/TMRW/overview)
 
 # Missing `.env`
 
-`npm run env:pull` generates `.env` from AWS Secrets Manager, so it usually fails because the AWS SSO session has expired. If `env:pull` fails, or a repo with an `env:pull` script has no `.env`, run `aws-ensure <worktree name>` and then re-run `npm run env:pull`. Give `aws-ensure` a 10-minute Bash timeout, because it may wait for Nick to log in through a dialog and the browser. If `env:pull` still fails, stop and report the error. Do not run, test or build the app without a generated `.env`.
+`npm run env:pull` generates `.env` from AWS Secrets Manager, so it usually fails because the AWS SSO session has expired. If `env:pull` fails, or a repo with an `env:pull` script has no `.env`, run `aws-ensure <worktree name>` and then re-run `npm run env:pull`. Give `aws-ensure` and `wt-add --headless` a 10-minute Bash timeout, or run them in the background, because they may wait for Nick to log in through a dialog and the browser. If `env:pull` still fails, stop and report the error. Do not run, test or build the app without a generated `.env`.

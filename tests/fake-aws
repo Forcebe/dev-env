@@ -5,6 +5,7 @@
 # background process. Set the state with aws_creds in sandbox.sh.
 #   FAKE_AWS_LOGIN        grants (default) or fails
 #   FAKE_AWS_LOGIN_DELAY  seconds `sso login` takes before it returns
+#   FAKE_AWS_PROFILES     what `configure list-profiles` prints (default tmrw)
 set -u
 
 printf '%s\n' "$*" >>"$SANDBOX_LOGS/aws.log"
@@ -15,6 +16,9 @@ case "$1 ${2:-}" in
 	[[ "$(cat "$creds" 2>/dev/null || echo valid)" == valid ]] && exit 0
 	echo "Error when retrieving token from sso: Token has expired and refresh failed" >&2
 	exit 255
+	;;
+"configure list-profiles")
+	printf '%s\n' "${FAKE_AWS_PROFILES-tmrw}"
 	;;
 "sso login")
 	sleep "${FAKE_AWS_LOGIN_DELAY:-0}"

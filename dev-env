@@ -76,7 +76,7 @@ copy_file() {
 	name="$(basename "$from")"
 
 	execute rm -f "$to/$name"
-	execute cp "$from" "$to/$name"
+	execute cp -p "$from" "$to/$name"
 }
 
 # --- Personal config (always applied) ---
@@ -173,7 +173,10 @@ if [[ "$CURRENT_LAYER" == "work" ]]; then
 		fi
 		exclude="$repo_dir/.git/info/exclude"
 		if [[ -f "$exclude" ]] && ! grep -q '\.ready-tmux' "$exclude"; then
-			echo ".ready-tmux" >> "$exclude"
+			log_step "Adding .ready-tmux to $repo's .git/info/exclude"
+			if [[ "$DRY" == "0" ]]; then
+				echo ".ready-tmux" >> "$exclude"
+			fi
 		fi
 	done
 fi
