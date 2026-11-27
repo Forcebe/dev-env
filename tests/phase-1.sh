@@ -57,9 +57,114 @@ check "creates a session" "true" "$(session_exists sbx-docs--nick-notes && echo 
 sleep 0.5
 check "runs no setup" "" "$(fake_calls npm)"
 
+check "wt-add called none of aws, gh and osascript" "" "$(fake_calls aws; fake_calls gh; fake_calls osascript)"
+
+aws_ensure="$DEV_ENV_ROOT/home-work/.local/scripts/aws-ensure"
+expired_message="AWS credentials expired and login was skipped or timed out — run aws-ensure"
+sts="sts get-caller-identity --profile tmrw"
+login="sso login --profile tmrw"
+reset_aws() {
+	rm -f "$SANDBOX_LOGS/aws.log" "$SANDBOX_LOGS/osascript.log"
+	aws_creds "$1"
+}
+# Runs aws-ensure with no terminal and fast polling, leaving its stderr in $err.
+ensure_headless() {
+	AWS_ENSURE_POLL_TIMEOUT=${poll_timeout:-2} AWS_ENSURE_POLL_INTERVAL=0.1 \
+		"$aws_ensure" "$@" </dev/null >/dev/null 2>"$SANDBOX/err"
+	local status=$?
+	err=$(cat "$SANDBOX/err")
+	return $status
+}
+dialog() { fake_calls osascript; }
+login_count() { fake_calls aws | grep -cx "$login"; }
+sts_count() { fake_calls aws | grep -cx "$sts"; }
+
+echo
+echo "aws-ensure: valid credentials"
+reset_aws valid
+ensure_headless sbx-api--nick-TMRW-101
+check "exits zero" "0" "$?"
+check "checks the tmrw profile once and does nothing else" "$sts" "$(fake_calls aws)"
+check "shows no dialog" "" "$(dialog)"
+
+echo
+echo "aws-ensure: expired credentials in a terminal"
+reset_aws expired
+script -q /dev/null "$aws_ensure" sbx-api--nick-TMRW-101 </dev/null >/dev/null 2>&1
+check "exits zero once the login succeeds" "0" "$?"
+check "checks, logs in, then checks again" "$sts|$login|$sts" "$(fake_calls aws | paste -sd'|' -)"
+check "shows no dialog" "" "$(dialog)"
+
+reset_aws expired
+FAKE_AWS_LOGIN=fails script -q /dev/null "$aws_ensure" </dev/null >/dev/null 2>&1
+check "exits non-zero when the login fails" "1" "$?"
+
+echo
+echo "aws-ensure: expired credentials with no terminal, Log in"
+reset_aws expired
+FAKE_OSASCRIPT_OUT="button returned:Log in, gave up:false" FAKE_AWS_LOGIN_DELAY=0.5 \
+	ensure_headless sbx-api--nick-TMRW-101
+check "exits zero once the credentials become valid" "0" "$?"
+check "the dialog names the context" "1" "$(dialog | grep -c 'display dialog "AWS session expired — needed by sbx-api--nick-TMRW-101"')"
+check "the dialog offers Skip and Log in" "1" "$(dialog | grep -c 'buttons {"Skip", "Log in"}')"
+check "the dialog defaults to Log in" "1" "$(dialog | grep -c 'default button "Log in"')"
+check "the dialog gives up after 120 seconds" "1" "$(dialog | grep -c 'giving up after 120$')"
+check "starts one login" "1" "$(login_count)"
+check "polls the credentials while the login runs" "true" "$( (($(sts_count) > 2)) && echo true)"
+
+echo
+echo "aws-ensure: expired credentials with no terminal, login never completes"
+reset_aws expired
+started=$SECONDS
+poll_timeout=1 FAKE_OSASCRIPT_OUT="button returned:Log in, gave up:false" FAKE_AWS_LOGIN_DELAY=3 \
+	ensure_headless sbx-api--nick-TMRW-101
+check "exits non-zero" "1" "$?"
+check "stops polling at the overridden limit" "true" "$( ((SECONDS - started < 3)) && echo true)"
+check "prints the expired message" "$expired_message" "$err"
+sleep 3
+check "stops the background login" "expired" "$(cat "$SANDBOX/state/aws-creds")"
+
+echo
+echo "aws-ensure: expired credentials with no terminal, login fails"
+reset_aws expired
+started=$SECONDS
+poll_timeout=5 FAKE_OSASCRIPT_OUT="button returned:Log in, gave up:false" FAKE_AWS_LOGIN=fails \
+	ensure_headless sbx-api--nick-TMRW-101
+check "exits non-zero" "1" "$?"
+check "stops polling as soon as the login exits" "true" "$( ((SECONDS - started < 3)) && echo true)"
+check "says the login failed" "aws sso login exited without producing valid credentials — run aws-ensure" "$err"
+
+for case in "Skip|button returned:Skip, gave up:false|0" \
+	"a timed-out dialog|button returned:, gave up:true|0" \
+	"a dismissed dialog||1"; do
+	IFS='|' read -r label out status <<<"$case"
+	echo
+	echo "aws-ensure: expired credentials with no terminal, $label"
+	reset_aws expired
+	FAKE_OSASCRIPT_OUT="$out" FAKE_OSASCRIPT_EXIT="$status" ensure_headless sbx-api--nick-TMRW-101
+	check "exits non-zero" "1" "$?"
+	check "prints the expired message" "$expired_message" "$err"
+	check "does not log in" "0" "$(login_count)"
+done
+
+echo
+echo "aws-ensure: dialog text"
+reset_aws expired
+FAKE_OSASCRIPT_OUT="button returned:Skip, gave up:false" ensure_headless
+check "leaves out 'needed by' with no context" "1" "$(dialog | grep -c 'display dialog "AWS session expired" buttons')"
+reset_aws expired
+FAKE_OSASCRIPT_OUT="button returned:Skip, gave up:false" ensure_headless 'say "hi" \ bye'
+check "escapes quotes and backslashes in the context" "1" \
+	"$(dialog | grep -cF 'needed by say \"hi\" \\ bye" buttons')"
+
+echo
+echo "dev-env deploys aws-ensure on the work layer only"
+deploy_dry() { (cd "$DEV_ENV_ROOT" && env -u CURRENT_LAYER -u DRY ./dev-env --dry "$1" 2>&1); }
+check "--work copies it" "1" "$(deploy_dry --work | grep -c 'cp home-work/.local/scripts/aws-ensure .*/.local/scripts/aws-ensure$')"
+check "--personal does not" "0" "$(deploy_dry --personal | grep -c 'aws-ensure')"
+
 echo
 echo "isolation"
-check "aws, gh and osascript were never called" "" "$(fake_calls aws; fake_calls gh; fake_calls osascript)"
 check_real_tmux_untouched
 
 summary

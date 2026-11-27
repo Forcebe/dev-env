@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Usage: aws-ensure [context]
+# Makes sure the tmrw AWS SSO profile has valid credentials, logging in when
+# they have expired. With no terminal it asks through a macOS dialog, so an
+# agent's setup can reach me; context names what needs AWS in that dialog.
+set -uo pipefail
+
+profile=tmrw
+context="${1:-}"
+poll_timeout="${AWS_ENSURE_POLL_TIMEOUT:-300}"
+poll_interval="${AWS_ENSURE_POLL_INTERVAL:-5}"
+
+credentials_valid() { aws sts get-caller-identity --profile "$profile" >/dev/null 2>&1; }
+
+give_up() {
+	echo "AWS credentials expired and login was skipped or timed out — run aws-ensure" >&2
+	exit 1
+}
+
+credentials_valid && exit 0
+
+if [[ -t 0 ]]; then
+	aws sso login --profile "$profile"
+	credentials_valid && exit 0
+	echo "AWS credentials are still invalid after aws sso login" >&2
+	exit 1
+fi
+
+message="AWS session expired"
+if [[ -n "$context" ]]; then
+	context=${context//\\/\\\\}
+	context=${context//\"/\\\"}
+	message+=" — needed by $context"
+fi
+btn=$(osascript -e "display dialog \"$message\" buttons {\"Skip\", \"Log in\"} default button \"Log in\" with title \"AWS login\" giving up after 120" 2>/dev/null) || btn=""
+[[ "$btn" == *"button returned:Log in"* ]] || give_up
+
+aws sso login --profile "$profile" >&2 &
+login_pid=$!
+# Otherwise a login still waiting on the browser outlives us and keeps
+# writing to the caller's stderr.
+trap 'kill "$login_pid" 2>/dev/null' EXIT
+
+deadline=$((SECONDS + poll_timeout))
+until credentials_valid; do
+	((SECONDS >= deadline)) && give_up
+	if ! kill -0 "$login_pid" 2>/dev/null; then
+		credentials_valid && exit 0
+		echo "aws sso login exited without producing valid credentials — run aws-ensure" >&2
+		exit 1
+	fi
+	sleep "$poll_interval"
+done
