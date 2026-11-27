@@ -35,10 +35,14 @@ export SHELL=/bin/bash
 unset TMUX TMUX_PANE ZDOTDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
 unset GIT_DIR GIT_WORK_TREE GIT_CONFIG_GLOBAL
 
-mkdir -p "$HOME/tmrw" "$HOME/.config/tmux" "$TMUX_TMPDIR" "$SANDBOX_LOGS" "$SANDBOX/bin" "$SANDBOX/origins"
+mkdir -p "$HOME/tmrw" "$HOME/.config/tmux" "$TMUX_TMPDIR" "$SANDBOX_LOGS" "$SANDBOX/bin" "$SANDBOX/origins" "$SANDBOX/state"
 
 for cmd in "${FAKED_COMMANDS[@]}"; do
-	ln -s "$DEV_ENV_ROOT/tests/fake" "$SANDBOX/bin/$cmd"
+	if [[ -x "$DEV_ENV_ROOT/tests/fake-$cmd" ]]; then
+		ln -s "$DEV_ENV_ROOT/tests/fake-$cmd" "$SANDBOX/bin/$cmd"
+	else
+		ln -s "$DEV_ENV_ROOT/tests/fake" "$SANDBOX/bin/$cmd"
+	fi
 done
 
 # Linked singly rather than adding their directories, so the rest of Homebrew
@@ -111,6 +115,10 @@ make_repo() {
 }
 
 fake_calls() { cat "$SANDBOX_LOGS/$1.log" 2>/dev/null; }
+
+# Usage: aws_creds valid|expired
+# What the fake aws's `sts get-caller-identity` reports until a login.
+aws_creds() { echo "$1" >"$SANDBOX/state/aws-creds"; }
 
 # Usage: wait_for <seconds> <command...>
 # Commands typed into panes run asynchronously; poll until one has landed.

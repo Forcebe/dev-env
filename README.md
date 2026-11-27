@@ -117,7 +117,7 @@ brew_install my-tool
 tests/phase-1.sh
 ```
 
-Each `tests/phase-N.sh` runs the working tree's scripts (not the deployed copies in `~/.local/scripts`) and prints a pass/fail summary, exiting non-zero on any failure. `tests/sandbox.sh` gives every run a temporary `HOME` with throwaway repos under `~/tmrw`, a private tmux server, and fake `aws`, `gh`, `osascript`, `npm`, `lsof`, `claude` and `nvim` commands that log their arguments to `$SANDBOX_LOGS/<name>.log`. Your real `HOME`, live tmux sessions and accounts are never touched, and the sandbox is deleted on exit.
+Each `tests/phase-N.sh` runs the working tree's scripts (not the deployed copies in `~/.local/scripts`) and prints a pass/fail summary, exiting non-zero on any failure. `tests/sandbox.sh` gives every run a temporary `HOME` with throwaway repos under `~/tmrw`, a private tmux server, and fake `aws`, `gh`, `osascript`, `npm`, `lsof`, `claude` and `nvim` commands that log their arguments to `$SANDBOX_LOGS/<name>.log`. A command with its own `tests/fake-<name>` uses that instead; `tests/fake-aws` keeps credential state that a test sets with `aws_creds valid|expired` and that a fake `aws sso login` makes valid. Your real `HOME`, live tmux sessions and accounts are never touched, and the sandbox is deleted on exit.
 
 ## Deep dives
 

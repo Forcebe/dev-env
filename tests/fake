@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Stand-in for an external command, installed by sandbox.sh under each faked
-# name. It appends its arguments to $SANDBOX_LOGS/<name>.log, prints
-# FAKE_<NAME>_OUT and exits with FAKE_<NAME>_EXIT (default 0), where <NAME>
-# is the command name upper-cased with non-alphanumerics as underscores.
+# name that has no tests/fake-<name> of its own. It appends its arguments to
+# $SANDBOX_LOGS/<name>.log, prints FAKE_<NAME>_OUT and exits with
+# FAKE_<NAME>_EXIT (default 0), where <NAME> is the command name upper-cased
+# with non-alphanumerics as underscores.
 #
 # Commands typed into tmux panes see the private server's environment, which
 # is fixed when the server starts, so set FAKE_* before the first tmux call.
