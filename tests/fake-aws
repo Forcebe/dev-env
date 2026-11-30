@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Stand-in for aws, installed by sandbox.sh in place of tests/fake. It logs
+# its arguments like tests/fake, but keeps credential state in a file so a
+# login can make a later `sts get-caller-identity` pass, including from a
+# background process. Set the state with aws_creds in sandbox.sh.
+#   FAKE_AWS_LOGIN        grants (default) or fails
+#   FAKE_AWS_LOGIN_DELAY  seconds `sso login` takes before it returns
+#   FAKE_AWS_PROFILES     what `configure list-profiles` prints (default tmrw)
+set -u
+
+printf '%s\n' "$*" >>"$SANDBOX_LOGS/aws.log"
+creds="$SANDBOX/state/aws-creds"
+
+case "$1 ${2:-}" in
+"sts get-caller-identity")
+	[[ "$(cat "$creds" 2>/dev/null || echo valid)" == valid ]] && exit 0
+	echo "Error when retrieving token from sso: Token has expired and refresh failed" >&2
+	exit 255
+	;;
+"configure list-profiles")
+	printf '%s\n' "${FAKE_AWS_PROFILES-tmrw}"
+	;;
+"sso login")
+	sleep "${FAKE_AWS_LOGIN_DELAY:-0}"
+	[[ "${FAKE_AWS_LOGIN:-grants}" == fails ]] && exit 1
+	echo valid >"$creds"
+	;;
+esac
+exit 0

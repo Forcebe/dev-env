@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-	echo "Usage: wt-add [--no-attach] <branch-name> [base-ref]"
+	echo "Usage: wt-add [--no-attach | --headless] <branch-name> [base-ref]"
 	echo ""
 	echo "Create a git worktree as a sibling directory with environment"
 	echo "bootstrapping, tmux session, and npm install. Repos with an"
@@ -13,17 +13,31 @@ usage() {
 	echo "[base-ref] if given (e.g. a parent branch for stacked PRs)."
 	echo ""
 	echo "  --no-attach   Create the session but leave the current client"
-	echo "                where it is. For agents driving wt-add."
+	echo "                where it is."
+	echo "  --headless    Create no tmux session. Run setup in the foreground"
+	echo "                and exit with its status, keeping the worktree if it"
+	echo "                fails. For agents driving wt-add. Implies --no-attach."
+	echo "                Switches node with nvm when the worktree has an .nvmrc."
+	echo "                It can block for several minutes while aws-ensure waits"
+	echo "                for a login, so give it a long timeout."
+	echo ""
+	echo "Repos with env:pull run aws-ensure first, when it is installed."
 	echo ""
 	echo "Run from inside any git repository."
 	exit 1
 }
 
 no_attach=false
+headless=false
 args=()
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--no-attach)
+		no_attach=true
+		shift
+		;;
+	--headless)
+		headless=true
 		no_attach=true
 		shift
 		;;
@@ -174,8 +188,40 @@ elif [[ -f "$main_dir/.env.local" ]]; then
 	fi
 fi
 
-# Create tmux session
 session_name=$(basename "$worktree_dir" | tr ".,: " "____")
+
+setup_failed() {
+	echo "Error: $1. The worktree remains at $worktree_dir" >&2
+	echo "To finish setup, run: cd $(printf %q "$worktree_dir") && $3" >&2
+	exit "$2"
+}
+
+# Checked before any setup starts, because a login prompt typed into an
+# unwatched run window would just stall it
+if has_npm_script env:pull && command -v aws-ensure >/dev/null; then
+	aws_status=0
+	aws-ensure "$(basename "$worktree_dir")" || aws_status=$?
+	((aws_status == 0)) || setup_failed "aws-ensure failed" "$aws_status" "aws-ensure && $bootstrap"
+fi
+
+if [[ "$headless" == true ]]; then
+	echo "Worktree created at $worktree_dir"
+	[[ -f "$worktree_dir/package.json" ]] || exit 0
+	# The default mode's interactive zsh switches node on cd; bash -c does not
+	if [[ -f "$worktree_dir/.nvmrc" ]]; then
+		export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+		if [[ -s "$NVM_DIR/nvm.sh" ]]; then
+			bootstrap="source \"\$NVM_DIR/nvm.sh\" && nvm install && $bootstrap"
+		else
+			echo "Warning: the worktree has an .nvmrc but nvm is not installed in $NVM_DIR; using the current node" >&2
+		fi
+	fi
+	echo "Running setup: $bootstrap"
+	setup_status=0
+	(cd "$worktree_dir" && bash -c "$bootstrap") || setup_status=$?
+	((setup_status == 0)) || setup_failed "setup exited with status $setup_status" "$setup_status" "$bootstrap"
+	exit 0
+fi
 
 tmux new-session -ds "$session_name" -c "$worktree_dir"
 tmux-init "$session_name" "$worktree_dir"
@@ -196,7 +242,6 @@ fi
 
 echo "Worktree created at $worktree_dir"
 
-# Switch to the new session
 if [[ "$no_attach" == true ]]; then
 	echo "Session $session_name is ready (not attached)"
 elif [[ -z "${TMUX:-}" ]]; then

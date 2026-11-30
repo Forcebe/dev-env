@@ -76,7 +76,7 @@ copy_file() {
 	name="$(basename "$from")"
 
 	execute rm -f "$to/$name"
-	execute cp "$from" "$to/$name"
+	execute cp -p "$from" "$to/$name"
 }
 
 # --- Personal config (always applied) ---
@@ -152,9 +152,15 @@ if [[ "$CURRENT_LAYER" == "work" ]]; then
 	copy_file home-work/.claude/settings.json $HOME/.claude
 	log_step "Copying work .local/scripts/tmux-sessionizer"
 	copy_file home-work/.local/scripts/tmux-sessionizer $HOME/.local/scripts
+	log_step "Copying work .local/scripts/aws-ensure"
+	copy_file home-work/.local/scripts/aws-ensure $HOME/.local/scripts
+
+	log_section "TMRW umbrella CLAUDE.md"
+	execute mkdir -p "$HOME/tmrw"
+	log_step "Copying tmrw/CLAUDE.md"
+	copy_file tmrw/CLAUDE.md "$HOME/tmrw"
 
 	log_section "TMRW ready-tmux scripts"
-	execute mkdir -p "$HOME/tmrw"
 	log_step "cp tmrw/tmrw.ready-tmux -> ~/tmrw/.ready-tmux"
 	if [[ "$DRY" == "0" ]]; then
 		cp "$script_dir/tmrw/tmrw.ready-tmux" "$HOME/tmrw/.ready-tmux"
@@ -167,7 +173,10 @@ if [[ "$CURRENT_LAYER" == "work" ]]; then
 		fi
 		exclude="$repo_dir/.git/info/exclude"
 		if [[ -f "$exclude" ]] && ! grep -q '\.ready-tmux' "$exclude"; then
-			echo ".ready-tmux" >> "$exclude"
+			log_step "Adding .ready-tmux to $repo's .git/info/exclude"
+			if [[ "$DRY" == "0" ]]; then
+				echo ".ready-tmux" >> "$exclude"
+			fi
 		fi
 	done
 fi

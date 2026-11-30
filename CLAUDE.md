@@ -58,7 +58,9 @@ All scripts should depend on `dev-env`. Scripts that don't need brew (e.g. `clau
 
 `dev-env` has its own layer resolution (reads `CURRENT_LAYER` env var from `run`, or resolves independently when called standalone). It uses `copy_dir` for personal config (replaces subdirs) and `copy_file` for work overlays (merges on top).
 
-The `home-work/` directory contains only files that differ from personal — currently `.gitconfig`, `.claude/settings.json`, and `.local/scripts/tmux-sessionizer`.
+The `home-work/` directory contains only files that differ from personal or exist only on the work layer — currently `.gitconfig`, `.claude/settings.json`, `.local/scripts/tmux-sessionizer` and `.local/scripts/aws-ensure`.
+
+On the work layer, `dev-env` also copies files from the top-level `tmrw/` directory. `tmrw/CLAUDE.md` becomes the umbrella `~/tmrw/CLAUDE.md`, which Claude loads in every session under `~/tmrw`, and the `.ready-tmux` layouts go to `~/tmrw` and the four repos listed in `dev-env`. Edit `tmrw/CLAUDE.md` in this repo, not `~/tmrw/CLAUDE.md`, which every work-layer run overwrites.
 
 `dev-env` runs `op inject` on `~/.zshrc` for both layers (personal `home/.zshrc` contains `op://` templates for NPM_TOKEN, SENTRY_AUTH_TOKEN). The work account is hardcoded as `tmrw-health.1password.com`; the personal account is auto-detected as the first signed-in account in `op account list` that isn't work. Injection is skipped with a warning if `op` is missing or not authenticated — `.zshrc` is never corrupted partway.
 
@@ -83,8 +85,12 @@ The `home-work/` directory contains only files that differ from personal — cur
 
 **Creating**: `wt-add <branch>` from inside a repo creates `~/tmrw/<repo>--<branch>` with a tmux session using the repo's `.ready-tmux` layout, and a bootstrap command running in the run window. How the env is set up depends on the repo:
 
-- **Repos with an `env:pull` npm script** (core-api, and other repos once they adopt it) run `npm install && npm run env:pull && npm run db:local:setup` (the last step only if that script exists). Nothing is copied. `.env` is generated from AWS Secrets Manager, and `db:local:setup` writes `DATABASE_DEV_URL` into `.env.local`. The local Postgres container is shared, so every worktree uses the same database. A failed pull (expired `aws sso login`) or a stopped Docker halts the chain in that pane.
+- **Repos with an `env:pull` npm script** (core-api, and other repos once they adopt it) run `npm install && npm run env:pull && npm run db:local:setup` (the last step only if that script exists). Nothing is copied. `.env` is generated from AWS Secrets Manager, and `db:local:setup` writes `DATABASE_DEV_URL` into `.env.local`. The local Postgres container is shared, so every worktree uses the same database. A failed pull or a stopped Docker halts the chain in that pane.
 - **Other repos** get `.env.local` copied from the main checkout, a warning if its `PORT` clashes with a sibling's, and `npm install`.
+
+Before setup, repos with an `env:pull` script run `aws-ensure <worktree name>` when it is on `PATH` (the work layer installs it; the personal layer does not). If it fails, `wt-add` exits non-zero before creating the tmux session, so nothing is typed into a run window, and the worktree stays on disk. It prints the command that finishes setup there, since re-running `wt-add` for the same branch fails on the existing directory.
+
+`wt-add --headless <branch> [base-ref]` is for agents. It creates the worktree the same way, but creates no tmux session and runs no `tmux-init`. It runs the same setup in the foreground, prints its output, and exits with setup's status. A failed setup leaves the worktree on disk, and the printed command finishes setup there without a new branch. `--headless` implies `--no-attach`.
 
 `wt-rm` deliberately leaves the shared database container alone.
 
@@ -99,3 +105,5 @@ The `home-work/` directory contains only files that differ from personal — cur
 These only run when `CURRENT_LAYER=work`. They can depend on personal scripts (e.g. `postgresql` depends on `homebrew`). Layer-aware personal scripts (like `repos`) check `CURRENT_LAYER` internally rather than being split into separate work scripts.
 
 `aws` installs the AWS CLI, runs `aws configure sso` interactively (gated on a TTY), and exports `AWS_PROFILE`. The export is written to `~/.zshrc.local`, **not** `~/.zshrc` — `dev-env` regenerates `~/.zshrc` from `home/.zshrc` every run, so a direct append would be wiped. `home/.zshrc` sources `~/.zshrc.local` if present; that file is machine-local, never managed by dev-env, and is the place for non-secret per-machine env overrides.
+
+`aws-ensure [context]` (in `home-work/.local/scripts`) makes sure the `tmrw` SSO profile has valid credentials. If they have expired, it runs `aws sso login` when stdin is a terminal. Otherwise it shows a macOS dialog naming `context`, and on "Log in" it starts the login in the background and polls until the credentials are valid. It exits 1 on Skip, a dismissed dialog, a login that exits without valid credentials, or when polling runs out. `AWS_ENSURE_POLL_TIMEOUT` (seconds, default 300) and `AWS_ENSURE_POLL_INTERVAL` (default 5) override the polling.
