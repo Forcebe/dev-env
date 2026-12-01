@@ -152,6 +152,8 @@ if [[ "$CURRENT_LAYER" == "work" ]]; then
 	copy_file home-work/.claude/settings.json $HOME/.claude
 	log_step "Copying work .local/scripts/tmux-sessionizer"
 	copy_file home-work/.local/scripts/tmux-sessionizer $HOME/.local/scripts
+	log_step "Copying work .local/scripts/tmrw-aliases.sh"
+	copy_file home-work/.local/scripts/tmrw-aliases.sh $HOME/.local/scripts
 	log_step "Copying work .local/scripts/aws-ensure"
 	copy_file home-work/.local/scripts/aws-ensure $HOME/.local/scripts
 

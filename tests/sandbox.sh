@@ -72,6 +72,11 @@ cp -p "$DEV_ENV_ROOT/home/.ready-tmux" "$HOME/.ready-tmux"
 
 _sandbox_cleanup() {
 	tmux -S "$TMUX_TMPDIR/tmux-$(id -u)/default" kill-server 2>/dev/null
+	# Pane shells write their history as they exit, which can land after rm.
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		rm -rf "$SANDBOX" 2>/dev/null && [[ ! -e "$SANDBOX" ]] && return
+		sleep 0.2
+	done
 	rm -rf "$SANDBOX"
 }
 trap _sandbox_cleanup EXIT

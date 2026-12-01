@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+
+if [[ "${1:-}" == --alert ]]; then
+	current="${2:?usage: claude-session-state --alert <current session>}"
+	waiting=$(tmux list-panes -a -F '#{@claude_state}|#{session_name}' 2>/dev/null \
+		| sed -n 's/^waiting|//p' | sort -u | grep -cvxF -- "$current")
+	((waiting > 0)) && echo "◆ $waiting "
+	exit 0
+fi
+
+icon=false
+if [[ "${1:-}" == --icon ]]; then
+	icon=true
+	shift
+fi
+session="${1:?usage: claude-session-state [--icon] <session>}"
+
+states=$'\n'$(tmux list-panes -s -t "=$session" -F '#{@claude_state}' 2>/dev/null)$'\n'
+
+for state in waiting working idle; do
+	[[ "$states" == *$'\n'"$state"$'\n'* ]] || continue
+	if $icon; then
+		case "$state" in
+		waiting) echo "◆" ;;
+		working) echo "●" ;;
+		idle) echo "○" ;;
+		esac
+	else
+		echo "$state"
+	fi
+	exit 0
+done
