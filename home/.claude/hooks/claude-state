@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Claude Code hook: records this session's state in the tmux pane option
+# @claude_state, read by claude-session-state. It must never fail or print,
+# since a hook's stdout and exit status reach Claude.
+
+input=$(cat)
+[[ -n "${TMUX_PANE:-}" ]] || exit 0
+
+# Matched with regexes rather than jq to keep a hook that runs on every tool
+# call down to one process. Nested JSON strings have escaped quotes, so only
+# top-level keys match.
+field() {
+	[[ "$input" =~ \"$1\"[[:space:]]*:[[:space:]]*\"([A-Za-z_]+)\" ]] && echo "${BASH_REMATCH[1]}"
+}
+
+case "$(field hook_event_name)" in
+UserPromptSubmit | PostToolUse) state=working ;;
+PreToolUse)
+	[[ "$(field tool_name)" == AskUserQuestion ]] && state=waiting || state=working
+	;;
+Notification)
+	# The idle reminder fires after Stop, when Claude is idle rather than blocked on me.
+	[[ "$(field notification_type)" == idle_prompt ]] && exit 0
+	state=waiting
+	;;
+Stop) state=idle ;;
+SessionEnd)
+	# /clear ends one session and starts another in the same Claude.
+	[[ "$(field reason)" == clear ]] && state=idle || state=""
+	;;
+*) exit 0 ;;
+esac
+
+if [[ -n "$state" ]]; then
+	set_state=(set-option -p -t "$TMUX_PANE" @claude_state "$state")
+else
+	set_state=(set-option -p -u -t "$TMUX_PANE" @claude_state)
+fi
+# The refresh redraws the status bar now instead of at the next status-interval.
+tmux "${set_state[@]}" \; refresh-client -S >/dev/null 2>&1
+exit 0
