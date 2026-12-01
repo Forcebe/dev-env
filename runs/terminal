@@ -14,5 +14,5 @@ brew_install tmux
 
 log_section "Tmux Plugin Manager"
 clone_or_pull https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm
-
-log_manual "Run 'prefix + I' in tmux to install plugins"
+log_step "Installing tmux plugins"
+execute ~/.tmux/plugins/tpm/bin/install_plugins

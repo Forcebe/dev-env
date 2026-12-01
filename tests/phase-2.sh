@@ -414,6 +414,8 @@ chmod +x "$HOME/.tmux/plugins/tpm/tpm"
 
 tmux source-file "$tmux_conf" 2>/dev/null
 status_right=$(tmux show-options -gv status-right)
+check "tpm installs plugins outside the ~/.config/tmux that dev-env replaces" \
+	"TMUX_PLUGIN_MANAGER_PATH=~/.tmux/plugins/" "$(tmux show-environment -g TMUX_PLUGIN_MANAGER_PATH)"
 check "keeps the plugin's right side" "$plugin_right" "${status_right#*)}"
 segment="${status_right%%)*})"
 check "starts with a state segment" "true" "$([[ $segment == '#('*')' ]] && echo true)"
