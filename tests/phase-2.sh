@@ -17,7 +17,14 @@ deploy_dry() { (cd "$DEV_ENV_ROOT" && env -u CURRENT_LAYER -u DRY ./dev-env --dr
 # --- Alias table and tmux-sessionizer --list ---------------------------------
 
 work_scripts="$DEV_ENV_ROOT/home-work/.local/scripts"
-sessionizer="$work_scripts/tmux-sessionizer"
+# Laid out as dev-env deploys them, since the sessionizer finds its helpers
+# beside itself rather than on PATH.
+deployed_scripts="$SANDBOX/deployed-scripts"
+mkdir -p "$deployed_scripts"
+for script in "$work_scripts"/{tmux-sessionizer,tmrw-aliases.sh} "$DEV_ENV_ROOT/home/.local/scripts/claude-session-state"; do
+	ln -s "$script" "$deployed_scripts/"
+done
+sessionizer="$deployed_scripts/tmux-sessionizer"
 
 echo
 echo "tmrw-aliases.sh: one table, read in both directions"
@@ -213,7 +220,7 @@ check "no row is marked unless Claude has a state there" "" \
 
 # --- Claude state hook and status bar -----------------------------------------
 
-hook="$DEV_ENV_ROOT/home/.claude/hooks/claude-state"
+hook="$DEV_ENV_ROOT/home/.local/scripts/claude-state"
 session_state="$DEV_ENV_ROOT/home/.local/scripts/claude-session-state"
 
 tmux new-session -d -s sbx-claude -x 120 -y 40
@@ -246,8 +253,8 @@ event() { printf '{"session_id":"abc","cwd":"/tmp","hook_event_name":"%s"%s}' "$
 echo "claude-state hook: events set the pane's @claude_state"
 for case in "UserPromptSubmit|idle|working" \
 	"PreToolUse|idle|working" \
-	"PostToolUse|waiting|working" \
-	"Notification|working|waiting" \
+	"PostToolUse|idle|working" \
+	"PostToolBatch|waiting|working" \
 	"Stop|working|idle"; do
 	IFS='|' read -r name before after <<<"$case"
 	set_state "$pane" "$before"
@@ -262,16 +269,52 @@ set_state "$pane" idle
 fire "$pane" "$(event PreToolUse ',"tool_name":"AskUserQuestion","tool_input":{}')"
 check "asking a question sets waiting" "waiting" "$(pane_state "$pane")"
 
+set_state "$pane" idle
+fire "$pane" "$(event PreToolUse ',"tool_name":"ExitPlanMode","tool_input":{}')"
+check "asking to approve a plan sets waiting" "waiting" "$(pane_state "$pane")"
+
 set_state "$pane" working
 # The nested copy comes first, so a regex that matched escaped quotes would find it.
 fire "$pane" '{"tool_input":{"command":"echo \"tool_name\":\"AskUserQuestion\""},"tool_name":"Bash","hook_event_name":"PreToolUse"}'
 check "a tool whose input mentions AskUserQuestion sets working" "working" "$(pane_state "$pane")"
+fire "$pane" '{"hook_event_name":"PreToolUse","tool_input":{"tool_name":"AskUserQuestion"},"tool_name":"mcp__sbx__ask"}'
+check "a tool whose input has a tool_name key of AskUserQuestion sets working" "working" "$(pane_state "$pane")"
+fire "$pane" '{"tool_input":{"hook_event_name":"Stop"},"hook_event_name":"PreToolUse","tool_name":"Read"}'
+check "a hook_event_name inside tool_input is not the event" "working" "$(pane_state "$pane")"
+
+echo
+echo "claude-state hook: a parallel tool finishing does not hide a prompt"
+set_state "$pane" waiting
+fire "$pane" "$(event PostToolUse ',"tool_name":"Read"')"
+check "PostToolUse leaves waiting alone" "waiting" "$(pane_state "$pane")"
+check "PostToolUse exits zero while waiting" "0" "$status"
+check "PostToolUse writes nothing while waiting" "" "$out"
+check "PostToolUse while waiting leaves other panes alone" "" "$(pane_state "$other_pane")"
+set_state "$other_pane" waiting
+fire "$pane" "$(event PostToolUse ',"tool_name":"Read"')"
+check "another pane's waiting does not hold this pane's state" "waiting" "$(pane_state "$pane")"
+set_state "$pane" idle
+fire "$pane" "$(event PostToolUse ',"tool_name":"Read"')"
+check "while this pane is not waiting, PostToolUse sets working" "working" "$(pane_state "$pane")"
+tmux set-option -p -u -t "$other_pane" @claude_state
+set_state "$pane" waiting
+fire "$pane" "$(event PostToolBatch ',"tool_calls":[]')"
+check "the batch finishing returns waiting to working" "working" "$(pane_state "$pane")"
 
 set_state "$pane" idle
 fire "$pane" "$(event Notification ',"notification_type":"idle_prompt","message":"Claude is waiting for your input"')"
 check "the idle reminder leaves an idle session idle" "idle" "$(pane_state "$pane")"
-fire "$pane" "$(event Notification ',"notification_type":"permission_prompt","message":"Claude needs your permission"')"
-check "a permission prompt sets waiting" "waiting" "$(pane_state "$pane")"
+for type in permission_prompt elicitation_dialog elicitation_url_dialog; do
+	set_state "$pane" working
+	fire "$pane" "$(event Notification ",\"notification_type\":\"$type\",\"message\":\"m\"")"
+	check "a $type notification sets waiting" "waiting" "$(pane_state "$pane")"
+done
+for type in auth_success elicitation_complete agent_needs_input agent_completed plugin_notification ""; do
+	set_state "$pane" working
+	fire "$pane" "$(event Notification ",\"notification_type\":\"$type\",\"message\":\"m\"")"
+	check "a '$type' notification leaves working alone" "working" "$(pane_state "$pane")"
+	check "a '$type' notification exits zero" "0" "$status"
+done
 
 set_state "$pane" working
 fire "$pane" "$(event SessionEnd ',"reason":"prompt_input_exit"')"
@@ -336,13 +379,13 @@ check "exits zero for a session that does not exist" "0" "$?"
 
 echo
 echo "claude-state hook: registered on both layers"
-state_events="Notification PostToolUse PreToolUse SessionEnd Stop UserPromptSubmit"
+state_events="Notification PostToolBatch PostToolUse PreToolUse SessionEnd Stop UserPromptSubmit"
 session_start='[{"hooks":[{"type":"command","command":"/Users/nickmather/.local/bin/session-context"}]}]'
 guard_tmux='{"matcher":"Bash","hooks":[{"type":"command","command":"/Users/nickmather/.local/bin/guard-tmux"}]}'
 for settings in home/.claude/settings.json home-work/.claude/settings.json; do
 	file="$DEV_ENV_ROOT/$settings"
 	check "$settings registers the hook for every state event" "$state_events" \
-		"$(jq -r '.hooks | to_entries[] | select(any(.value[].hooks[]; .command | endswith("/.claude/hooks/claude-state"))) | .key' "$file" | sort | paste -sd' ' -)"
+		"$(jq -r '.hooks | to_entries[] | select(any(.value[].hooks[]; .command == "/Users/nickmather/.local/scripts/claude-state")) | .key' "$file" | sort | paste -sd' ' -)"
 	check "$settings keeps the SessionStart hook" "$session_start" "$(jq -c '.hooks.SessionStart' "$file")"
 	check "$settings keeps the guard-tmux hook" "true" "$(jq --argjson g "$guard_tmux" '.hooks.PreToolUse | index($g) != null' "$file")"
 done
@@ -351,7 +394,7 @@ echo
 echo "dev-env deploys the hook and the session-state command on both layers"
 for layer in --personal --work; do
 	dry=$(deploy_dry "$layer")
-	check "$layer copies .claude/hooks" "1" "$(grep -c 'cp -rp ./hooks .*/.claude/./hooks$' <<<"$dry")"
+	check "$layer leaves ~/.claude/hooks alone" "" "$(grep -E '/\.claude/(\./)?hooks' <<<"$dry")"
 	check "$layer copies .local/scripts" "1" "$(grep -c 'cp -rp ./scripts .*/.local/./scripts$' <<<"$dry")"
 done
 check "the hook is executable" "true" "$([[ -x $hook ]] && echo true)"

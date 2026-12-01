@@ -60,7 +60,7 @@ All scripts should depend on `dev-env`. Scripts that don't need brew (e.g. `clau
 
 The `home-work/` directory contains only files that differ from personal or exist only on the work layer — currently `.gitconfig`, `.claude/settings.json`, `.local/scripts/tmux-sessionizer`, `.local/scripts/tmrw-aliases.sh` and `.local/scripts/aws-ensure`.
 
-`tmrw-aliases.sh` holds the work repo aliases (`tmrw-client` ↔ `ATLAS` and so on) as one table, with `alias_name` and `unalias_name` to read it. It is sourced, not run: add an alias there, not in the scripts that use it.
+`tmrw-aliases.sh` is the one table of work repo aliases (`tmrw-client` ↔ `ATLAS` and so on). Scripts source it rather than run it, so add an alias there, not in the scripts that use it.
 
 The work `tmux-sessionizer` lists live sessions only, most recently active first, each with its Claude state icon from `claude-session-state` and its layer tag, then "+ New PERSONAL" and "+ New TMRW". Choosing a "+ New" entry opens a second fzf over that area's directories that have no session, aliased as before. `tmux-sessionizer --list` prints the first list and exits, without starting `wt-prune`.
 
@@ -106,9 +106,15 @@ Before setup, repos with an `env:pull` script run `aws-ensure <worktree name>` w
 
 ### Claude state in tmux
 
-`home/.claude/hooks/claude-state` is a Claude Code hook registered in both layers' `settings.json`. When `TMUX_PANE` is set it records the session's state in the pane option `@claude_state`: `working` on `UserPromptSubmit`, `PreToolUse` and `PostToolUse`; `waiting` on `Notification` and on `PreToolUse` for `AskUserQuestion`; `idle` on `Stop`. The idle-reminder notification (`idle_prompt`) is ignored, since it follows `Stop`. `SessionEnd` clears the option, or sets `idle` for `/clear`. The hook always exits 0 and prints nothing.
+`home/.local/scripts/claude-state` is a Claude Code hook registered in both layers' `settings.json`. It lives in `.local/scripts` because `dev-env` replaces each subdirectory of `home/.claude` wholesale, which would wipe any other hooks in `~/.claude/hooks`. When `TMUX_PANE` is set it records the session's state in the pane option `@claude_state`:
 
-Claude Code fires no hook when you interrupt it with Esc or deny a permission, so the state stays `working` or `waiting` until the next prompt. A Claude that is killed outright leaves its last state on the pane.
+- `working` on `UserPromptSubmit`, `PreToolUse`, `PostToolBatch` and `PostToolUse`. `PostToolUse` never replaces `waiting`.
+- `waiting` on `PreToolUse` for `AskUserQuestion` and `ExitPlanMode`, and on the `permission_prompt`, `elicitation_dialog` and `elicitation_url_dialog` notifications. Other notification types are ignored.
+- `idle` on `Stop`. `SessionEnd` clears the option, or sets `idle` for `/clear`.
+
+The hook always exits 0 and prints nothing.
+
+Its gaps lean towards a false ◆ rather than a false ●. Claude Code fires no hook when a permission is answered, so after you approve one the state stays `waiting` while the tool runs, until `PostToolBatch` or the next `PreToolUse`. A permission prompt only notifies after about six seconds, and a sibling's `PreToolUse` can still overwrite `waiting`. No hook fires when you interrupt with Esc or deny a permission, so the state stays `working` or `waiting` until the next prompt. A Claude that is killed outright leaves its last state on the pane.
 
 `claude-session-state [--icon] <session>` prints the most urgent state among a session's panes (waiting, then working, then idle), or nothing when no Claude has run there. The tmux status bar prepends its icon (◆ waiting, ● working, ○ idle) to the `monokai-pro` plugin's `status-right`, which is why that line sits after the tpm `run` in `tmux.conf`.
 

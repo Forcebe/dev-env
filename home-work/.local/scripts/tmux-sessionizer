@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-source "$(dirname "${BASH_SOURCE[0]}")/tmrw-aliases.sh"
+script_dir="$(dirname "${BASH_SOURCE[0]}")"
+source "$script_dir/tmrw-aliases.sh"
 
 NEW_PERSONAL="+ New PERSONAL"
 NEW_TMRW="+ New TMRW"
@@ -18,7 +19,6 @@ label() {
 
 session_name_for() { basename "$1" | tr ".,: " "____"; }
 
-# Live sessions by recent activity, then the two "+ New" entries.
 list_rows() {
 	local path name activity layer icon sessions=""
 	while IFS='|' read -r path name activity; do
@@ -28,7 +28,7 @@ list_rows() {
 		else
 			layer="[PERSONAL]"
 		fi
-		icon=$(claude-session-state --icon "$name" 2>/dev/null)
+		icon=$("$script_dir/claude-session-state" --icon "$name" 2>/dev/null)
 		sessions+="${activity}|${icon:- } ${layer} $(label "$name")"$'\n'
 	done < <(tmux list-sessions -F "#{session_path}|#{session_name}|#{session_activity}" 2>/dev/null)
 
@@ -37,7 +37,6 @@ list_rows() {
 	echo "$NEW_TMRW"
 }
 
-# Usage: list_new personal|tmrw — the area's directories that have no session.
 list_new() {
 	local live dir base repo
 	live=$(tmux list-sessions -F '#{session_name}' 2>/dev/null)

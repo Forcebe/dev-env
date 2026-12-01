@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Usage: claude-session-state [--icon] <session>
-# Prints the most urgent Claude state among the session's panes (waiting,
-# working, idle), or nothing when no Claude has run there. --icon prints
-# ◆, ● or ○ instead.
 
 icon=false
 if [[ "${1:-}" == --icon ]]; then

@@ -38,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/nickmather/.claude/hooks/claude-state"
+            "command": "/Users/nickmather/.local/scripts/claude-state"
           }
         ]
       }
@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/nickmather/.claude/hooks/claude-state"
+            "command": "/Users/nickmather/.local/scripts/claude-state"
           }
         ]
       }
@@ -58,7 +58,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/nickmather/.claude/hooks/claude-state"
+            "command": "/Users/nickmather/.local/scripts/claude-state"
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/nickmather/.local/scripts/claude-state"
           }
         ]
       }
@@ -68,7 +78,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/nickmather/.claude/hooks/claude-state"
+            "command": "/Users/nickmather/.local/scripts/claude-state"
           }
         ]
       }
@@ -78,7 +88,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/nickmather/.claude/hooks/claude-state"
+            "command": "/Users/nickmather/.local/scripts/claude-state"
           }
         ]
       }
@@ -88,7 +98,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/nickmather/.claude/hooks/claude-state"
+            "command": "/Users/nickmather/.local/scripts/claude-state"
           }
         ]
       }

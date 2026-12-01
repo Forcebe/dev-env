@@ -1,5 +1,5 @@
-# Sourced, not run. Display aliases for work repos, one "repo ALIAS" pair per
-# line, read in both directions. A name with no alias passes through unchanged.
+# One "repo ALIAS" pair per line. A name with no alias passes through
+# alias_name and unalias_name unchanged.
 
 TMRW_ALIASES="\
 tmrw-core-api CORE
