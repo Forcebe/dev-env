@@ -2,6 +2,9 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/tmrw-aliases.sh"
 
+NEW_PERSONAL="+ New PERSONAL"
+NEW_TMRW="+ New TMRW"
+
 # tmrw-client--feat-login -> "ATLAS/feat-login (tmrw-client)".
 # The repo name is appended only for aliased repos, so fzf can match either.
 label() {
@@ -13,48 +16,74 @@ label() {
 	echo "$display"
 }
 
-# Live sessions by recent activity, then directories without a session.
-list_rows() {
-	local running_session_list sessions active_session_list directories
-	local path name activity display prefix indicator dir base session_check repo_name
-	# One tmux call and a grep rather than an associative array, for bash 3.
-	running_session_list=$(tmux list-panes -a -F '#{session_name}|#{pane_current_command}' 2>/dev/null \
-		| grep -E '\|(node|next|npm|npx|tsx|ts-node)$' | cut -d'|' -f1 | sort -u)
+session_name_for() { basename "$1" | tr ".,: " "____"; }
 
-	sessions=""
+# Live sessions by recent activity, then the two "+ New" entries.
+list_rows() {
+	local path name activity layer icon sessions=""
 	while IFS='|' read -r path name activity; do
 		[[ -z "$name" ]] && continue
-		display=$(label "$name")
 		if [[ "$path" == "$HOME/tmrw"* ]]; then
-			prefix="[WORK]"
+			layer="[WORK]"
 		else
-			prefix="[PERSONAL]"
+			layer="[PERSONAL]"
 		fi
-		indicator=""
-		if echo "$running_session_list" | grep -qxF "$name"; then
-			indicator="● "
-		fi
-		sessions+="${activity}|${indicator}${prefix} ${display}"$'\n'
+		icon=$(claude-session-state --icon "$name" 2>/dev/null)
+		sessions+="${activity}|${icon:- } ${layer} $(label "$name")"$'\n'
 	done < <(tmux list-sessions -F "#{session_path}|#{session_name}|#{session_activity}" 2>/dev/null)
-	sessions=$(echo -n "$sessions" | sort -t'|' -k1 -rn | cut -d'|' -f2)
 
-	active_session_list=$(tmux list-sessions -F '#{session_name}' 2>/dev/null)
+	printf '%s' "$sessions" | sort -t'|' -k1 -rn | cut -d'|' -f2-
+	echo "$NEW_PERSONAL"
+	echo "$NEW_TMRW"
+}
 
-	directories=""
+# Usage: list_new personal|tmrw — the area's directories that have no session.
+list_new() {
+	local live dir base repo
+	live=$(tmux list-sessions -F '#{session_name}' 2>/dev/null)
 	while IFS= read -r dir; do
 		[[ -z "$dir" ]] && continue
+		echo "$live" | grep -qxF "$(session_name_for "$dir")" && continue
 		base=$(basename "$dir")
-		session_check=$(echo "$base" | tr ".,: " "____")
-		echo "$active_session_list" | grep -qxF "$session_check" && continue
-		repo_name="${base%%--*}"
-		if [[ "$base" == *"--"* || "$(alias_name "$repo_name")" != "$repo_name" ]]; then
-			directories+="$(label "$base")"$'\n'
+		repo="${base%%--*}"
+		if [[ "$1" == tmrw && ("$base" == *"--"* || "$(alias_name "$repo")" != "$repo") ]]; then
+			label "$base"
 		else
-			directories+="$dir"$'\n'
+			echo "$dir"
 		fi
-	done < <({ echo ~/tmrw; find ~/personal ~/tmrw -mindepth 1 -maxdepth 1 -type d; } 2>/dev/null)
+	done < <(
+		if [[ "$1" == tmrw ]]; then
+			echo ~/tmrw
+			find ~/tmrw -mindepth 1 -maxdepth 1 -type d 2>/dev/null
+		else
+			find ~/personal -mindepth 1 -maxdepth 1 -type d 2>/dev/null
+		fi
+	)
+}
 
-	printf '%s\n%s\n' "$sessions" "$directories" | grep -v '^$'
+# Sets selected_name and selected_dir from a row's label or path:
+# "ATLAS/feat-login (tmrw-client)" -> tmrw-client--feat-login.
+resolve() {
+	local display="$1"
+	[[ "$display" == "$HOME"* ]] || display="${display% (*)}"
+	if [[ "$display" == *"/"* && "$display" != "$HOME"* ]]; then
+		selected_name="$(unalias_name "${display%%/*}")--${display#*/}"
+		selected_dir="$HOME/tmrw/$selected_name"
+	elif [[ "$(unalias_name "$display")" != "$display" ]]; then
+		selected_name=$(unalias_name "$display")
+		selected_dir="$HOME/tmrw/$selected_name"
+	else
+		selected_name=$(session_name_for "$display")
+		selected_dir="$display"
+	fi
+}
+
+switch_to() {
+	if [[ -z "$TMUX" ]]; then
+		tmux attach-session -t "$selected_name"
+	else
+		tmux switch-client -t "$selected_name"
+	fi
 }
 
 if [[ "${1:-}" == "--list" ]]; then
@@ -77,57 +106,23 @@ if (( prune_now - prune_last > 3600 )); then
 fi
 
 selected=$(list_rows | fzf)
-
-if [[ -z "$selected" ]]; then
-	exit 0
-fi
-selected="${selected% (*)}"
-
-switch_to() {
-	if [[ -z "$TMUX" ]]; then
-		tmux attach-session -t "$selected_name"
-	else
-		tmux switch-client -t "$selected_name"
-	fi
-}
-
-if [[ "$selected" == *"["*"] "* ]]; then
-	# Active session selected — strip running indicator and prefix
-	selected="${selected#● }"
-	selected="${selected# }"
-	display_name="${selected#\[*\] }"
-	if [[ "$display_name" == *"/"* ]]; then
-		# Worktree format: ATLAS/feat-login -> tmrw-client--feat-login
-		alias_part="${display_name%%/*}"
-		branch_part="${display_name#*/}"
-		selected_name="$(unalias_name "$alias_part")--${branch_part}"
-	else
-		selected_name=$(unalias_name "$display_name")
-	fi
+case "$selected" in
+"") exit 0 ;;
+"$NEW_PERSONAL") area=personal ;;
+"$NEW_TMRW") area=tmrw ;;
+*)
+	resolve "${selected#*\] }"
 	switch_to
-else
-	# Directory or alias selected
-	if [[ "$selected" == *"/"* && "$selected" != "$HOME"* ]]; then
-		# Worktree alias format: ATLAS/feat-login
-		alias_part="${selected%%/*}"
-		branch_part="${selected#*/}"
-		real_repo=$(unalias_name "$alias_part")
-		selected="$HOME/tmrw/${real_repo}--${branch_part}"
-		selected_name="${real_repo}--${branch_part}"
-	else
-		# Regular alias or full path
-		real_name=$(unalias_name "$selected")
-		if [[ "$real_name" != "$selected" ]]; then
-			selected="$HOME/tmrw/$real_name"
-		fi
-		selected_name=$(basename "$selected" | tr ".,: " "____")
-	fi
+	exit 0
+	;;
+esac
 
-	if tmux has-session -t="$selected_name" 2> /dev/null; then
-		switch_to
-	else
-		tmux new-session -ds "$selected_name" -c "$selected"
-		tmux-init "$selected_name" "$selected"
-		switch_to
-	fi
+selected=$(list_new "$area" | fzf --prompt "new $area> ")
+[[ -z "$selected" ]] && exit 0
+resolve "$selected"
+
+if ! tmux has-session -t="$selected_name" 2>/dev/null; then
+	tmux new-session -ds "$selected_name" -c "$selected_dir"
+	tmux-init "$selected_name" "$selected_dir"
 fi
+switch_to

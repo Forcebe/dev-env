@@ -40,12 +40,6 @@ check "an unaliased name passes through unalias_name" "sbx-lib" \
 check "the sessionizer holds no alias table of its own" "0" \
 	"$(grep -cE '(alias_name|unalias_name)[[:space:]]*\(\)|tmrw-core-api|ATLAS\)' "$sessionizer")"
 
-# A signed copy of sleep named node, so tmux reports node as the pane's
-# command and the sessionizer marks it as a dev server.
-mkdir -p "$SANDBOX/devbin"
-cp /bin/sleep "$SANDBOX/devbin/node"
-codesign -s - -f "$SANDBOX/devbin/node" 2>/dev/null
-
 mkdir -p "$HOME/personal/dotfiles" "$HOME/personal/my.app" "$HOME/personal/notes"
 for dir in tmrw-core-api tmrw-client tmrw-client--feat-login tmrw-protocols \
 	tmrw-protocols--nick-TMRW-9 sbx-lib sbx-lib--feat-x; do
@@ -57,16 +51,24 @@ tmux new-session -d -s dotfiles -c "$HOME/personal/dotfiles"
 sleep 1
 tmux new-session -d -s my_app -c "$HOME/personal/my.app"
 sleep 1
-tmux new-session -d -s tmrw-core-api -c "$HOME/tmrw/tmrw-core-api" "$SANDBOX/devbin/node 600"
+tmux new-session -d -s tmrw-core-api -c "$HOME/tmrw/tmrw-core-api"
 sleep 1
 tmux new-session -d -s tmrw-client--feat-login -c "$HOME/tmrw/tmrw-client--feat-login"
 sleep 0.5
 
-# fzf and wt-prune are faked, and tmux is wrapped so the sessionizer's calls
-# are logged while still reaching the sandbox server.
+# wt-prune is faked, and tmux is wrapped so the sessionizer's calls are logged
+# while still reaching the sandbox server. The fake fzf answers its Nth call
+# with line N of fzf-answers and keeps what it was offered in fzf-offered-N.
 mkdir -p "$SANDBOX/sessionizer-bin"
-ln -s "$DEV_ENV_ROOT/tests/fake" "$SANDBOX/sessionizer-bin/fzf"
 ln -s "$DEV_ENV_ROOT/tests/fake" "$SANDBOX/sessionizer-bin/wt-prune"
+cat >"$SANDBOX/sessionizer-bin/fzf" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"$SANDBOX_LOGS/fzf.log"
+n=$(wc -l <"$SANDBOX_LOGS/fzf.log" | tr -d ' ')
+cat >"$SANDBOX_LOGS/fzf-offered-$n"
+sed -n "${n}p" "$SANDBOX/state/fzf-answers" 2>/dev/null
+EOF
+chmod +x "$SANDBOX/sessionizer-bin/fzf"
 cat >"$SANDBOX/sessionizer-bin/tmux" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >>"\$SANDBOX_LOGS/tmux.log"
@@ -75,20 +77,18 @@ exec "$SANDBOX/bin/tmux" "\$@"
 EOF
 chmod +x "$SANDBOX/sessionizer-bin/tmux"
 run_sessionizer() { PATH="$SANDBOX/sessionizer-bin:$PATH" "$sessionizer" "$@" </dev/null 2>/dev/null; }
-reset_sessionizer() { rm -f "$SANDBOX_LOGS"/{tmux,fzf,wt-prune}.log; }
+reset_sessionizer() { rm -f "$SANDBOX_LOGS"/{tmux,fzf,wt-prune}.log "$SANDBOX_LOGS"/fzf-offered-*; }
 
 echo
 echo "tmux-sessionizer --list"
 reset_sessionizer
 list=$(run_sessionizer --list)
 check "exits zero" "0" "$?"
-check "lists live sessions first, most recently active first, tagged by layer" \
-	"[WORK] ATLAS/feat-login (tmrw-client)|● [WORK] CORE (tmrw-core-api)|[PERSONAL] my_app|[PERSONAL] dotfiles" \
-	"$(head -4 <<<"$list" | paste -sd'|' -)"
-check "then ~/tmrw" "$HOME/tmrw" "$(sed -n 5p <<<"$list")"
-check "then directories without a session, aliased where the repo has an alias" \
-	"$HOME/personal/notes|$HOME/tmrw/sbx-lib|ATLAS (tmrw-client)|ORACLE (tmrw-protocols)|ORACLE/nick-TMRW-9 (tmrw-protocols)|sbx-lib/feat-x" \
-	"$(tail -n +6 <<<"$list" | LC_ALL=C sort | paste -sd'|' -)"
+# Changed by the redesign: no directory rows, a blank icon slot on each
+# session, the "+ New" entries last.
+check "lists live sessions, most recently active first, tagged by layer, then the + New entries" \
+	"  [WORK] ATLAS/feat-login (tmrw-client)|  [WORK] CORE (tmrw-core-api)|  [PERSONAL] my_app|  [PERSONAL] dotfiles|+ New PERSONAL|+ New TMRW" \
+	"$(paste -sd'|' - <<<"$list")"
 check "does not open fzf" "" "$(fake_calls fzf)"
 # wt-prune would be forked into the background, so give it time to log.
 sleep 0.5
@@ -98,34 +98,38 @@ check "does not touch the wt-prune stamp" "false" "$([[ -e $HOME/.cache/wt-prune
 echo
 echo "tmux-sessionizer: choosing a row"
 reset_sessionizer
-FAKE_FZF_OUT= run_sessionizer
+rm -f "$SANDBOX/state/fzf-answers"
+run_sessionizer
 check "exits zero when nothing is chosen" "0" "$?"
 check "opens fzf once" "1" "$(fake_calls fzf | wc -l | tr -d ' ')"
+check "offers fzf the --list rows" "$list" "$(cat "$SANDBOX_LOGS/fzf-offered-1")"
 wait_for 5 test -s "$SANDBOX_LOGS/wt-prune.log"
 check "starts wt-prune when the stamp is old" "1" "$(fake_calls wt-prune | wc -l | tr -d ' ')"
 check "touches nothing in tmux when nothing is chosen" "" \
 	"$(fake_calls tmux | grep -E '^(new-session|attach-session|switch-client)')"
+reset_sessionizer
+run_sessionizer
+sleep 0.5
+check "does not start wt-prune again within the hour" "0" "$(fake_calls wt-prune | wc -l | tr -d ' ')"
 
-# Usage: choose <row> — leaves the session-changing tmux calls in $chosen.
+# Usage: choose <answer>... — one answer per fzf call. Leaves the
+# session-changing tmux calls in $chosen.
 choose() {
 	reset_sessionizer
-	FAKE_FZF_OUT="$1" run_sessionizer
+	printf '%s\n' "$@" >"$SANDBOX/state/fzf-answers"
+	run_sessionizer
 	chosen=$(fake_calls tmux | grep -E '^(new-session|attach-session|switch-client)' | paste -sd'|' -)
 }
 for case in \
-	"[WORK] ATLAS/feat-login (tmrw-client)|attach-session -t tmrw-client--feat-login" \
-	"● [WORK] CORE (tmrw-core-api)|attach-session -t tmrw-core-api" \
-	"[PERSONAL] my_app|attach-session -t my_app" \
-	"ORACLE/nick-TMRW-9 (tmrw-protocols)|new-session -ds tmrw-protocols--nick-TMRW-9 -c $HOME/tmrw/tmrw-protocols--nick-TMRW-9|attach-session -t tmrw-protocols--nick-TMRW-9" \
-	"ATLAS (tmrw-client)|new-session -ds tmrw-client -c $HOME/tmrw/tmrw-client|attach-session -t tmrw-client" \
-	"sbx-lib/feat-x|new-session -ds sbx-lib--feat-x -c $HOME/tmrw/sbx-lib--feat-x|attach-session -t sbx-lib--feat-x" \
-	"$HOME/personal/notes|new-session -ds notes -c $HOME/personal/notes|attach-session -t notes"; do
+	"  [WORK] ATLAS/feat-login (tmrw-client)|attach-session -t tmrw-client--feat-login" \
+	"  [WORK] CORE (tmrw-core-api)|attach-session -t tmrw-core-api" \
+	"  [PERSONAL] my_app|attach-session -t my_app"; do
 	row=${case%%|*}
 	choose "$row"
 	check "'$row' opens the right session" "${case#*|}" "$chosen"
 done
 
-TMUX=/fake/socket,1,0 choose "[PERSONAL] dotfiles"
+TMUX=/fake/socket,1,0 choose "  [PERSONAL] dotfiles"
 check "switches the client instead when run inside tmux" "switch-client -t dotfiles" "$chosen"
 
 echo
@@ -135,6 +139,77 @@ check "--work copies it" "1" \
 check "--personal does not" "0" "$(deploy_dry --personal | grep -c 'tmrw-aliases')"
 
 # --- End alias table and tmux-sessionizer --list -----------------------------
+
+# --- Sessionizer redesign: state icons and the + New lists --------------------
+
+pane_of() { tmux list-panes -t "=$1:" -F '#{pane_id}' | head -1; }
+tmux split-window -t "=tmrw-core-api:"
+tmux set-option -p -t "$(pane_of tmrw-core-api)" @claude_state idle
+tmux set-option -p -t "$(tmux list-panes -t "=tmrw-core-api:" -F '#{pane_id}' | tail -1)" @claude_state working
+tmux set-option -p -t "$(pane_of my_app)" @claude_state waiting
+tmux set-option -p -t "$(pane_of tmrw-client--feat-login)" @claude_state idle
+
+echo
+echo "tmux-sessionizer --list: each session's Claude state"
+list=$(run_sessionizer --list)
+check "shows ○ idle, ● working (the most urgent pane), ◆ waiting, and a blank where Claude never ran" \
+	"○ [WORK] ATLAS/feat-login (tmrw-client)|● [WORK] CORE (tmrw-core-api)|◆ [PERSONAL] my_app|  [PERSONAL] dotfiles|+ New PERSONAL|+ New TMRW" \
+	"$(paste -sd'|' - <<<"$list")"
+check "lists no directory without a session" "" "$(grep -E "^($HOME|ATLAS|ORACLE|sbx-lib)" <<<"$list")"
+
+for case in \
+	"● [WORK] CORE (tmrw-core-api)|attach-session -t tmrw-core-api" \
+	"◆ [PERSONAL] my_app|attach-session -t my_app" \
+	"○ [WORK] ATLAS/feat-login (tmrw-client)|attach-session -t tmrw-client--feat-login"; do
+	row=${case%%|*}
+	choose "$row"
+	check "'$row' opens the right session" "${case#*|}" "$chosen"
+done
+
+echo
+echo "tmux-sessionizer: + New PERSONAL"
+choose "+ New PERSONAL"
+check "opens a second fzf" "2" "$(fake_calls fzf | wc -l | tr -d ' ')"
+check "offers only ~/personal directories without a session" "$HOME/personal/notes" \
+	"$(cat "$SANDBOX_LOGS/fzf-offered-2")"
+check "changes no session when the second fzf is cancelled" "" "$chosen"
+choose "+ New PERSONAL" "$HOME/personal/notes"
+check "starts a session for the chosen directory" \
+	"new-session -ds notes -c $HOME/personal/notes|attach-session -t notes" "$chosen"
+mkdir -p "$HOME/personal/notes (old)" "$HOME/personal/scratch"
+TMUX=/fake/socket,1,0 choose "+ New PERSONAL" "$HOME/personal/notes (old)"
+check "keeps a directory name that looks like an alias label" \
+	"new-session -ds notes_(old) -c $HOME/personal/notes (old)|switch-client -t notes_(old)" "$chosen"
+TMUX=/fake/socket,1,0 choose "+ New PERSONAL" "$HOME/personal/scratch"
+check "switches the client to a new session when run inside tmux" \
+	"new-session -ds scratch -c $HOME/personal/scratch|switch-client -t scratch" "$chosen"
+
+echo
+echo "tmux-sessionizer: + New TMRW"
+choose "+ New TMRW"
+check "offers ~/tmrw and its directories without a session, aliased where the repo has an alias" \
+	"$HOME/tmrw|$HOME/tmrw/sbx-lib|ATLAS (tmrw-client)|ORACLE (tmrw-protocols)|ORACLE/nick-TMRW-9 (tmrw-protocols)|sbx-lib/feat-x" \
+	"$(LC_ALL=C sort "$SANDBOX_LOGS/fzf-offered-2" | paste -sd'|' -)"
+for case in \
+	"ORACLE/nick-TMRW-9 (tmrw-protocols)|new-session -ds tmrw-protocols--nick-TMRW-9 -c $HOME/tmrw/tmrw-protocols--nick-TMRW-9|attach-session -t tmrw-protocols--nick-TMRW-9" \
+	"ATLAS (tmrw-client)|new-session -ds tmrw-client -c $HOME/tmrw/tmrw-client|attach-session -t tmrw-client" \
+	"sbx-lib/feat-x|new-session -ds sbx-lib--feat-x -c $HOME/tmrw/sbx-lib--feat-x|attach-session -t sbx-lib--feat-x" \
+	"$HOME/tmrw|new-session -ds tmrw -c $HOME/tmrw|attach-session -t tmrw"; do
+	row=${case%%|*}
+	choose "+ New TMRW" "$row"
+	check "'$row' starts the right session" "${case#*|}" "$chosen"
+done
+check "a started session leaves the + New TMRW list" "$HOME/tmrw/sbx-lib|ORACLE (tmrw-protocols)" \
+	"$(choose "+ New TMRW"; LC_ALL=C sort "$SANDBOX_LOGS/fzf-offered-2" | paste -sd'|' -)"
+check "and joins the session list as [WORK]" "  [WORK] sbx-lib/feat-x" \
+	"$(run_sessionizer --list | grep -F 'sbx-lib/feat-x')"
+
+echo
+echo "tmux-sessionizer: no dev-server dot"
+check "no row is marked unless Claude has a state there" "" \
+	"$(run_sessionizer --list | grep -vE '^(\+ New|[○●◆] \[(WORK|PERSONAL)\] (CORE|ATLAS/feat-login|my_app)|  \[(WORK|PERSONAL)\] )')"
+
+# --- End sessionizer redesign -------------------------------------------------
 
 # --- Claude state hook and status bar -----------------------------------------
 
