@@ -116,7 +116,7 @@ The hook always exits 0 and prints nothing.
 
 Its gaps lean towards a false ◆ rather than a false ●. Claude Code fires no hook when a permission is answered, so after you approve one the state stays `waiting` while the tool runs, until `PostToolBatch` or the next `PreToolUse`. A permission prompt only notifies after about six seconds, and a sibling's `PreToolUse` can still overwrite `waiting`. No hook fires when you interrupt with Esc or deny a permission, so the state stays `working` or `waiting` until the next prompt. A Claude that is killed outright leaves its last state on the pane.
 
-`claude-session-state [--icon] <session>` prints the most urgent state among a session's panes (waiting, then working, then idle), or nothing when no Claude has run there. The tmux status bar prepends its icon (◆ waiting, ● working, ○ idle) to the `monokai-pro` plugin's `status-right`, which is why that line sits after the tpm `run` in `tmux.conf`.
+`claude-session-state [--icon] <session>` prints the most urgent state among a session's panes (waiting, then working, then idle), or nothing when no Claude has run there. `claude-session-state --alert <session>` prints `◆ N` when N other sessions have a Claude waiting on me, and nothing otherwise. The tmux status bar prepends that alert to the `monokai-pro` plugin's `status-right`, which is why that line sits after the tpm `run` in `tmux.conf`.
 
 Tests for these live in `tests/phase-2.sh`, which re-runs `tests/phase-1.sh`.
 

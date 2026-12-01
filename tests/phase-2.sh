@@ -401,7 +401,7 @@ check "the hook is executable" "true" "$([[ -x $hook ]] && echo true)"
 check "claude-session-state is executable" "true" "$([[ -x $session_state ]] && echo true)"
 
 echo
-echo "status bar: the session's state ahead of the plugin's right side"
+echo "status bar: an alert for other sessions waiting, ahead of the plugin's right side"
 tmux_conf="$DEV_ENV_ROOT/home/.config/tmux/tmux.conf"
 mkdir -p "$HOME/.tmux/plugins/tpm" "$HOME/.local"
 ln -s "$DEV_ENV_ROOT/home/.local/scripts" "$HOME/.local/scripts"
@@ -424,9 +424,13 @@ segment_for() {
 	command=$(tmux display-message -p -t "=$1:" "${segment:2:${#segment}-3}")
 	sh -c "$command"
 }
+clear_states
+check "the alert is empty when nothing is waiting" "" "$(segment_for sbx-claude)"
 set_state "$other_pane" working
-check "the segment shows the current session's icon" "●" "$(segment_for sbx-claude)"
-check "the segment is empty for a session without Claude" "" "$(segment_for sbx-claude-plain)"
+check "a working session raises no alert" "" "$(segment_for sbx-claude-plain)"
+set_state "$other_pane" waiting
+check "another session waiting raises the alert" "◆ 1 " "$(segment_for sbx-claude-plain)"
+check "the current session waiting raises no alert" "" "$(segment_for sbx-claude)"
 
 rm -rf "$HOME/.tmux"
 tmux set-option -g status-right "$plugin_right"
