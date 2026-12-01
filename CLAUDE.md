@@ -58,7 +58,9 @@ All scripts should depend on `dev-env`. Scripts that don't need brew (e.g. `clau
 
 `dev-env` has its own layer resolution (reads `CURRENT_LAYER` env var from `run`, or resolves independently when called standalone). It uses `copy_dir` for personal config (replaces subdirs) and `copy_file` for work overlays (merges on top).
 
-The `home-work/` directory contains only files that differ from personal or exist only on the work layer — currently `.gitconfig`, `.claude/settings.json`, `.local/scripts/tmux-sessionizer` and `.local/scripts/aws-ensure`.
+The `home-work/` directory contains only files that differ from personal or exist only on the work layer — currently `.gitconfig`, `.claude/settings.json`, `.local/scripts/tmux-sessionizer`, `.local/scripts/tmrw-aliases.sh` and `.local/scripts/aws-ensure`.
+
+`tmrw-aliases.sh` holds the work repo aliases (`tmrw-client` ↔ `ATLAS` and so on) as one table, with `alias_name` and `unalias_name` to read it. It is sourced, not run: add an alias there, not in the scripts that use it. `tmux-sessionizer --list` prints the rows it would offer fzf and exits, without starting `wt-prune`.
 
 On the work layer, `dev-env` also copies files from the top-level `tmrw/` directory. `tmrw/CLAUDE.md` becomes the umbrella `~/tmrw/CLAUDE.md`, which Claude loads in every session under `~/tmrw`, and the `.ready-tmux` layouts go to `~/tmrw` and the four repos listed in `dev-env`. Edit `tmrw/CLAUDE.md` in this repo, not `~/tmrw/CLAUDE.md`, which every work-layer run overwrites.
 
