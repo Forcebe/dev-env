@@ -102,6 +102,16 @@ Before setup, repos with an `env:pull` script run `aws-ensure <worktree name>` w
 
 **tmux-init resolution chain**: `$dir/.ready-tmux` → parent repo's `.ready-tmux` (stripped `--*` from basename) → `$HOME/.ready-tmux`.
 
+### Claude state in tmux
+
+`home/.claude/hooks/claude-state` is a Claude Code hook registered in both layers' `settings.json`. When `TMUX_PANE` is set it records the session's state in the pane option `@claude_state`: `working` on `UserPromptSubmit`, `PreToolUse` and `PostToolUse`; `waiting` on `Notification` and on `PreToolUse` for `AskUserQuestion`; `idle` on `Stop`. The idle-reminder notification (`idle_prompt`) is ignored, since it follows `Stop`. `SessionEnd` clears the option, or sets `idle` for `/clear`. The hook always exits 0 and prints nothing.
+
+Claude Code fires no hook when you interrupt it with Esc or deny a permission, so the state stays `working` or `waiting` until the next prompt. A Claude that is killed outright leaves its last state on the pane.
+
+`claude-session-state [--icon] <session>` prints the most urgent state among a session's panes (waiting, then working, then idle), or nothing when no Claude has run there. The tmux status bar prepends its icon (◆ waiting, ● working, ○ idle) to the `monokai-pro` plugin's `status-right`, which is why that line sits after the tpm `run` in `tmux.conf`.
+
+Tests for these live in `tests/phase-2.sh`, which re-runs `tests/phase-1.sh`.
+
 ### Work scripts (runs-work/)
 
 These only run when `CURRENT_LAYER=work`. They can depend on personal scripts (e.g. `postgresql` depends on `homebrew`). Layer-aware personal scripts (like `repos`) check `CURRENT_LAYER` internally rather than being split into separate work scripts.

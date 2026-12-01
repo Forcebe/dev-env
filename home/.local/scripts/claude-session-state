@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Usage: claude-session-state [--icon] <session>
+# Prints the most urgent Claude state among the session's panes (waiting,
+# working, idle), or nothing when no Claude has run there. --icon prints
+# ◆, ● or ○ instead.
+
+icon=false
+if [[ "${1:-}" == --icon ]]; then
+	icon=true
+	shift
+fi
+session="${1:?usage: claude-session-state [--icon] <session>}"
+
+states=$'\n'$(tmux list-panes -s -t "=$session" -F '#{@claude_state}' 2>/dev/null)$'\n'
+
+for state in waiting working idle; do
+	[[ "$states" == *$'\n'"$state"$'\n'* ]] || continue
+	if $icon; then
+		case "$state" in
+		waiting) echo "◆" ;;
+		working) echo "●" ;;
+		idle) echo "○" ;;
+		esac
+	else
+		echo "$state"
+	fi
+	exit 0
+done
